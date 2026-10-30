@@ -49,7 +49,7 @@ impl DisplayLinkTarget {
 /// acquires drawables from `CAMetalLayer` and presents them immediately instead
 /// of queuing them for a `targetPresentationTimestamp` several refreshes ahead.
 pub struct DisplayLink {
-    link: Retained<CADisplayLink>,
+    pub(crate) link: Retained<CADisplayLink>,
     _target: Retained<DisplayLinkTarget>,
     invalidated: Cell<bool>,
     _main_thread: MainThreadMarker,
@@ -185,7 +185,7 @@ impl FrameDemand {
 /// which GPUI neither presented nor asked for another frame, so an idle window
 /// receives no callbacks.
 pub struct DisplayLinkFrames {
-    link: DisplayLink,
+    pub(crate) link: DisplayLink,
     demand: FrameDemand,
 }
 

@@ -154,6 +154,12 @@ pub struct MetalRenderer {
     /// rendering headlessly without reading pixels back.
     #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
     headless_render_target: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+    /// Fork patch: the output host time (ns) of the next frame drawn, set by the platform
+    /// window from its display-link tick and taken by that frame's `draw`.
+    pub(crate) frame_output_host_time_ns: Option<u64>,
+    /// Fork patch: `(output_host_time_ns, presented_host_ns)` per presented frame, queued by
+    /// the drawable's presented handler (presented 0: the frame was dropped).
+    pub(crate) presented: Arc<Mutex<Vec<(u64, u64)>>>,
 }
 
 impl MetalRenderer {
@@ -420,7 +426,21 @@ impl MetalRenderer {
             core_video_texture_cache,
             #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
             headless_render_target: None,
+            frame_output_host_time_ns: None,
+            presented: Arc::default(),
         })
+    }
+
+    /// Fork patch: the output host time (ns) of the next frame `draw` presents; `None` for a
+    /// frame no display-link tick asked for.
+    pub fn set_frame_output_host_time_ns(&mut self, output_host_time_ns: Option<u64>) {
+        self.frame_output_host_time_ns = output_host_time_ns;
+    }
+
+    /// Fork patch: takes the `(output_host_time_ns, presented_host_ns)` pairs queued since
+    /// the last take, oldest first. A presented time of 0 is a dropped frame.
+    pub fn take_presented(&self) -> Vec<(u64, u64)> {
+        mem::take(&mut *self.presented.lock())
     }
 
     pub fn layer(&self) -> Option<&CAMetalLayer> {
@@ -468,6 +488,7 @@ impl MetalRenderer {
     }
 
     pub fn draw(&mut self, scene: &Scene) {
+        let output_host_time_ns = self.frame_output_host_time_ns.take();
         let layer = match &self.layer {
             Some(l) => l.clone(),
             None => {
@@ -506,6 +527,26 @@ impl MetalRenderer {
                 return;
             }
         };
+
+        // Fork patch: when the frame really reached the display, beside its output time.
+        if let Some(output) = output_host_time_ns {
+            let presented = self.presented.clone();
+            let block = RcBlock::new(
+                move |drawable: ptr::NonNull<ProtocolObject<dyn MTLDrawable>>| {
+                    // SAFETY: the handler's argument is the presented MTLDrawable.
+                    let drawable = unsafe { drawable.as_ref() };
+                    let sample = (
+                        output,
+                        crate::fast::presentation::presented_host_ns(drawable.presentedTime()),
+                    );
+                    crate::fast::presentation::queue_presented(&presented, sample);
+                },
+            );
+            // SAFETY: Both pointee types are opaque views of the same Objective-C block pointer ABI.
+            unsafe {
+                drawable.addPresentedHandler(RcBlock::as_ptr(&block));
+            }
+        }
 
         if self.presents_with_transaction {
             command_buffer.commit();

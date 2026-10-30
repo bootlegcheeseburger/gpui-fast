@@ -2240,6 +2240,14 @@ impl PlatformWindow for MacWindow {
         self.0.lock().native_views.key_down_before_callback = Some(callback);
     }
 
+    fn take_presented(&self) -> Vec<(u64, u64)> {
+        self.0.lock().renderer.take_presented()
+    }
+
+    fn drain_presented(&self, fast_output: &mut Vec<(u64, u64)>) {
+        crate::fast::presentation::drain_presented(&self.0, fast_output)
+    }
+
     fn draw_composed(&self, scene: gpui::ComposedScene<'_>) {
         crate::fast::composition::draw_composed(&self.0, scene)
     }
@@ -3663,13 +3671,25 @@ extern "C" fn step(view: *mut c_void) {
             |(at, source)| (Some(at), source),
         );
         crate::fast::composition::present_for_native_views(&mut lock);
+        // Fork patch: the legacy display link's output time for this frame.
+        let output_host_time_ns = match &lock.frame_source {
+            FrameSource::DisplayLink(Some(source)) => source.take_output_host_time_ns(),
+            _ => None,
+        };
+        lock.renderer
+            .set_frame_output_host_time_ns(output_host_time_ns);
         drop(lock);
         callback(RequestFrameOptions {
             signal_at,
             signal_source,
+            output_host_time_ns,
             ..Default::default()
         });
-        window_state.lock().request_frame_callback = Some(callback);
+        let mut lock = window_state.lock();
+        // A tick that drew nothing leaves no time for a later, untimed draw.
+        lock.renderer.set_frame_output_host_time_ns(None);
+        lock.request_frame_callback = Some(callback);
+        drop(lock);
         native_views::check_pointer_after_frame(&window_state);
     }
 }
@@ -3684,14 +3704,22 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };
+    // Fork patch: the view's display link reports its target on the host clock.
+    let output_host_time_ns = frames.target_host_time_ns();
+    lock.renderer
+        .set_frame_output_host_time_ns(output_host_time_ns);
     drop(lock);
     frames.begin_frame();
     callback(RequestFrameOptions {
         signal_at,
         signal_source: FrameRequestSource::NativeCallback,
+        output_host_time_ns,
         ..Default::default()
     });
-    window_state.lock().request_frame_callback = Some(callback);
+    let mut lock = window_state.lock();
+    lock.renderer.set_frame_output_host_time_ns(None);
+    lock.request_frame_callback = Some(callback);
+    drop(lock);
     frames.end_frame();
     native_views::check_pointer_after_frame(window_state);
 }
