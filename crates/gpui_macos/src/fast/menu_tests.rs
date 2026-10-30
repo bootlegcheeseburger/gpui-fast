@@ -6,7 +6,7 @@
 //! hanging the run.
 
 use super::{MenuState, handle_menu_item, menu_will_open, validate_menu_item};
-use gpui::Action;
+use gpui::{Action, MenuItemState};
 use objc2::{
     ClassType, class, msg_send,
     rc::{Retained, autoreleasepool},
@@ -28,7 +28,7 @@ gpui::actions!(fast_menu_tests, [First, Second]);
 struct TestState {
     menu_actions: Vec<Box<dyn Action>>,
     menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
-    validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
+    validate_menu_item: Option<Box<dyn FnMut(&dyn Action) -> MenuItemState>>,
     will_open_menu: Option<Box<dyn FnMut()>>,
     log: Vec<String>,
     /// `validateMenuItem:` messages received, whatever their item.
@@ -44,8 +44,8 @@ impl MenuState for TestState {
         &mut self.menu_command
     }
 
-    fn validate_menu_command(&mut self) -> &mut Option<Box<dyn FnMut(&dyn Action) -> bool>> {
-        &mut self.validate_menu_command
+    fn validate_menu_item(&mut self) -> &mut Option<Box<dyn FnMut(&dyn Action) -> MenuItemState>> {
+        &mut self.validate_menu_item
     }
 
     fn will_open_menu(&mut self) -> &mut Option<Box<dyn FnMut()>> {
@@ -152,12 +152,20 @@ fn new_state(actions: Vec<Box<dyn Action>>) -> State {
 }
 
 /// A validation callback that logs the action and checks the lock is free.
-fn logging_validator(state: State, enabled: bool) -> Box<dyn FnMut(&dyn Action) -> bool> {
+fn logging_validator(state: State, enabled: bool) -> Box<dyn FnMut(&dyn Action) -> MenuItemState> {
     Box::new(move |action| {
         let mut state = state.try_lock().expect("validated with the lock held");
         state.log.push(format!("validate {}", action.name()));
-        enabled
+        item_state(enabled)
     })
+}
+
+fn item_state(enabled: bool) -> MenuItemState {
+    MenuItemState {
+        enabled,
+        checked: None,
+        title: None,
+    }
 }
 
 fn logging_command(state: State) -> Box<dyn FnMut(&dyn Action)> {
@@ -194,7 +202,7 @@ fn unknown_tags_are_disabled_and_ignored_without_deadlocking() {
         for actions in [vec![], vec![First.boxed_clone()]] {
             let action_count = actions.len() as NSInteger;
             let state = new_state(actions);
-            state.lock().validate_menu_command = Some(logging_validator(state, true));
+            state.lock().validate_menu_item = Some(logging_validator(state, true));
             state.lock().menu_command = Some(logging_command(state));
             let target = new_target(state);
 
@@ -215,7 +223,7 @@ fn unknown_tags_are_disabled_and_ignored_without_deadlocking() {
 
             let state = state.lock();
             assert!(state.log.is_empty(), "{:?}", state.log);
-            assert!(state.validate_menu_command.is_some());
+            assert!(state.validate_menu_item.is_some());
             assert!(state.menu_command.is_some());
         }
     });
@@ -233,7 +241,7 @@ fn known_tags_reach_the_callbacks_and_restore_them() {
         assert!(!validate(&target, Some(&first)));
         handle(&target, &second);
 
-        state.lock().validate_menu_command = Some(logging_validator(state, true));
+        state.lock().validate_menu_item = Some(logging_validator(state, true));
         state.lock().menu_command = Some(logging_command(state));
         for _ in 0..2 {
             assert!(validate(&target, Some(&first)));
@@ -241,7 +249,7 @@ fn known_tags_reach_the_callbacks_and_restore_them() {
             assert!(validate(&target, Some(&second)));
             handle(&target, &second);
         }
-        state.lock().validate_menu_command = Some(logging_validator(state, false));
+        state.lock().validate_menu_item = Some(logging_validator(state, false));
         assert!(!validate(&target, Some(&first)));
 
         let state = state.lock();
@@ -267,9 +275,9 @@ fn callbacks_replaced_while_running_keep_the_replacement() {
         let target = new_target(state);
         let item = new_item(Some(0));
 
-        state.lock().validate_menu_command = Some(Box::new(move |_| {
-            state.lock().validate_menu_command = Some(logging_validator(state, false));
-            true
+        state.lock().validate_menu_item = Some(Box::new(move |_| {
+            state.lock().validate_menu_item = Some(logging_validator(state, false));
+            item_state(true)
         }));
         state.lock().menu_command = Some(Box::new(move |_| {
             state.lock().menu_command = Some(logging_command(state));
@@ -328,16 +336,16 @@ fn reentrant_menu_messages_do_not_deadlock() {
             };
 
             let mut guard = state.lock();
-            guard.validate_menu_command = Some(logging_validator(state, true));
+            guard.validate_menu_item = Some(logging_validator(state, true));
             guard.menu_command = Some(logging_command(state));
             guard.will_open_menu = Some(Box::new(move || {
                 state.lock().log.push("opened".into());
             }));
             match reentrant {
                 "validate" => {
-                    guard.validate_menu_command = Some(Box::new(move |_| {
+                    guard.validate_menu_item = Some(Box::new(move |_| {
                         reenter();
-                        true
+                        item_state(true)
                     }))
                 }
                 "handle" => guard.menu_command = Some(Box::new(move |_| reenter())),
@@ -372,7 +380,7 @@ fn reentrant_menu_messages_do_not_deadlock() {
                 _ => [validated, handled, "open nested validations [true, false]"],
             };
             assert_eq!(state.log, expected);
-            assert!(state.validate_menu_command.is_some());
+            assert!(state.validate_menu_item.is_some());
             assert!(state.menu_command.is_some());
             assert!(state.will_open_menu.is_some());
         }
@@ -415,10 +423,10 @@ fn appkit_menu_update_validates_through_the_app_delegate() {
         for actions in [Vec::new(), vec![First.boxed_clone(), Second.boxed_clone()]] {
             let action_count = actions.len() as NSInteger;
             let state = new_state(actions);
-            state.lock().validate_menu_command = Some(Box::new(move |action| {
+            state.lock().validate_menu_item = Some(Box::new(move |action| {
                 let mut state = state.try_lock().expect("validated with the lock held");
                 state.log.push(format!("validate {}", action.name()));
-                action.name() == "fast_menu_tests::First"
+                item_state(action.name() == "fast_menu_tests::First")
             }));
             let target = new_target(state);
 
@@ -466,7 +474,7 @@ fn appkit_menu_update_validates_through_the_app_delegate() {
                 assert_eq!(validated("::Second"), 20);
                 assert_eq!(state.log.len(), 40);
             }
-            assert!(state.validate_menu_command.is_some());
+            assert!(state.validate_menu_item.is_some());
         }
     });
 }

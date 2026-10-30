@@ -15,8 +15,9 @@
 //! item is ignored (and validates as disabled) without the callback being
 //! taken at all.
 
-use gpui::Action;
+use gpui::{Action, MenuItemState};
 use objc2::{msg_send, runtime::AnyObject};
+use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn};
 use objc2_foundation::NSInteger;
 use parking_lot::Mutex;
 
@@ -27,7 +28,7 @@ use crate::platform::MacPlatformState;
 pub(crate) trait MenuState {
     fn menu_actions(&self) -> &[Box<dyn Action>];
     fn menu_command(&mut self) -> &mut Option<Box<dyn FnMut(&dyn Action)>>;
-    fn validate_menu_command(&mut self) -> &mut Option<Box<dyn FnMut(&dyn Action) -> bool>>;
+    fn validate_menu_item(&mut self) -> &mut Option<Box<dyn FnMut(&dyn Action) -> MenuItemState>>;
     fn will_open_menu(&mut self) -> &mut Option<Box<dyn FnMut()>>;
 }
 
@@ -40,8 +41,8 @@ impl MenuState for MacPlatformState {
         &mut self.menu_command
     }
 
-    fn validate_menu_command(&mut self) -> &mut Option<Box<dyn FnMut(&dyn Action) -> bool>> {
-        &mut self.validate_menu_command
+    fn validate_menu_item(&mut self) -> &mut Option<Box<dyn FnMut(&dyn Action) -> MenuItemState>> {
+        &mut self.validate_menu_item
     }
 
     fn will_open_menu(&mut self) -> &mut Option<Box<dyn FnMut()>> {
@@ -61,21 +62,39 @@ pub(crate) unsafe fn handle_menu_item<S: MenuState>(state: &Mutex<S>, item: *mut
 }
 
 /// `validateMenuItem:`: whether the item's action is enabled. Items without a
-/// GPUI action are disabled.
+/// GPUI action are disabled. Fork patch: the validator's check mark and title,
+/// when it sets them, are applied to the item.
 ///
 /// # Safety
 ///
-/// `item` is null or a valid object that responds to `tag`.
+/// `item` is null or a valid object that responds to `tag`, and to `setState:`
+/// and `setTitle:` whenever the validator sets a check mark or title.
 pub(crate) unsafe fn validate_menu_item<S: MenuState>(
     state: &Mutex<S>,
     item: *mut AnyObject,
 ) -> bool {
-    unsafe { menu_action(state, item) }.is_some_and(|action| {
-        with_callback(state, S::validate_menu_command, |callback| {
-            callback(action.as_ref())
-        })
-        .unwrap_or(false)
-    })
+    let Some(action) = (unsafe { menu_action(state, item) }) else {
+        return false;
+    };
+    let Some(item_state) = with_callback(state, S::validate_menu_item, |callback| {
+        callback(action.as_ref())
+    }) else {
+        return false;
+    };
+    if !item.is_null() {
+        if let Some(checked) = item_state.checked {
+            let value = if checked {
+                NSControlStateValueOn
+            } else {
+                NSControlStateValueOff
+            };
+            let _: () = unsafe { msg_send![item, setState: value] };
+        }
+        if let Some(title) = &item_state.title {
+            let _: () = unsafe { msg_send![item, setTitle: crate::ns_string(title)] };
+        }
+    }
+    item_state.enabled
 }
 
 /// `menuWillOpen:`.

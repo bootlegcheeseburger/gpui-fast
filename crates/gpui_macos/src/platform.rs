@@ -13,10 +13,10 @@ use futures::channel::oneshot;
 use gpui::{
     Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem,
     CursorStyle, ForegroundExecutor, GraphicalEnvironment, KeyContext, Keymap, Menu, MenuItem,
-    OsMenu, OwnedMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode, Result, SystemMenuType,
-    Task, ThermalState, WindowAppearance, WindowKind, WindowParams, WindowingRequest,
-    popup::PopupNotSupportedError,
+    MenuItemState, OsMenu, OwnedMenu, PathPromptOptions, Platform, PlatformDisplay,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, PowerMode,
+    Result, SystemMenuType, Task, ThermalState, WindowAppearance, WindowKind, WindowParams,
+    WindowingRequest, popup::PopupNotSupportedError,
 };
 use gpui_apple::{
     keychain,
@@ -186,7 +186,7 @@ pub(crate) struct MacPlatformState {
     system_power_observers_registered: bool,
     quit: Option<Box<dyn FnMut() -> bool>>,
     pub(crate) menu_command: Option<Box<dyn FnMut(&dyn Action)>>,
-    pub(crate) validate_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
+    pub(crate) validate_menu_item: Option<Box<dyn FnMut(&dyn Action) -> MenuItemState>>,
     pub(crate) will_open_menu: Option<Box<dyn FnMut()>>,
     pub(crate) menu_actions: Vec<Box<dyn Action>>,
     open_urls: Option<Box<dyn FnMut(Vec<String>)>>,
@@ -249,7 +249,7 @@ impl MacPlatform {
             reopen: None,
             quit: None,
             menu_command: None,
-            validate_menu_command: None,
+            validate_menu_item: None,
             will_open_menu: None,
             menu_actions: Default::default(),
             open_urls: None,
@@ -1060,8 +1060,16 @@ impl Platform for MacPlatform {
         self.0.lock().will_open_menu = Some(callback);
     }
 
-    fn on_validate_app_menu_command(&self, callback: Box<dyn FnMut(&dyn Action) -> bool>) {
-        self.0.lock().validate_menu_command = Some(callback);
+    fn on_validate_app_menu_command(&self, mut callback: Box<dyn FnMut(&dyn Action) -> bool>) {
+        self.on_validate_app_menu_item(Box::new(move |action| MenuItemState {
+            enabled: callback(action),
+            checked: None,
+            title: None,
+        }));
+    }
+
+    fn on_validate_app_menu_item(&self, callback: Box<dyn FnMut(&dyn Action) -> MenuItemState>) {
+        self.0.lock().validate_menu_item = Some(callback);
     }
 
     fn on_thermal_state_change(&self, callback: Box<dyn FnMut()>) {
