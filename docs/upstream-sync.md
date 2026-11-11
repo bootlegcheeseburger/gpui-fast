@@ -288,6 +288,13 @@ No application-specific timeline policy belongs here.
   the sync that brings it keeps upstream's lines in `clock.rs` and
   `platform_scheduler.rs` and deletes both `fast/clock.rs` files.
 
+The shop action extension adds `App::on_action_in_window`, whose callback receives
+`(&A, Option<&mut Window>, &mut App)` from the existing global bubbling phase.
+Window dispatch lends its own window; genuine windowless dispatch passes `None`.
+It shares registration order, propagation and availability with `App::on_action`
+and adds no per-dispatch allocation. Its adapter and tests live in
+`fast::global_actions` and `fast::tests::global_actions`.
+
 When the check fails, move the change into a `fast/` module and leave a hook
 behind that names it; use `git diff <import_commit> -- <file>` to see what
 differs.
