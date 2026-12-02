@@ -8,13 +8,16 @@ Remotes: `origin` is github.com/bootlegcheeseburger/gpui-fast; `upstream` is git
 
 | Patch | Subject | Upstreamable |
 |---|---|---|
-| a57ee60 | App menu item state: `App::on_validate_menu_item` returns a `MenuItemState` (enabled, checked, title) each time a menu opens; macOS applies it. | yes, generic and tested; touches many upstream files |
-| 700dc27 | Presented-frame timing: the display link's output time travels with the frame request, and `Window::take_presented` reports when each frame reached the display. | maybe; a new public API with cross-platform stubs |
-| f09f76f | `surface()` draws `420f` and `420v` buffers with the buffer's YCbCr matrix, and skips other formats with a one-time log instead of panicking. | yes, bug-fix shaped, Apple crate only |
-| 0dfb972 | File drags set the input modality to mouse, so a drop after keyboard input still reaches `on_drop`. | yes, small bug fix |
-| view-work | `gpui: Count layout work per view (test-support)`: dense view slots attribute created, claim-reused, kept, measured, shaped and dirtied work. | maybe, a new test-support API |
+| e07164b | App menu item state: `App::on_validate_menu_item` returns a `MenuItemState` (enabled, checked, title) each time a menu opens; macOS applies it in `fast::menu`. | yes, generic and tested; touches many upstream files |
+| 0e3c2e1 | `surface()` draws `420f` and `420v` buffers with the buffer's YCbCr matrix, and skips other formats with a one-time log instead of panicking. | yes, bug-fix shaped, Apple crate only |
+| b1cba90 | File drags set the input modality to mouse, so a drop after keyboard input still reaches `on_drop`. | yes, small bug fix |
+| a89f36a | `gpui: Count layout work per view (test-support)`: dense view slots attribute created, claim-reused, kept, measured, shaped and dirtied work. | maybe, a new test-support API |
+| eaba535 | `gpui: Pass the dispatching window to global action listeners`: `App::on_action_in_window` shares the existing global list and bubble phase, with `None` only on the windowless route and no per-dispatch allocations. | yes, tested with two windows and propagation |
+| 66b7b7d | Presented-frame timing: the display link's output time travels with the frame request; `Window::take_presented` and `Window::drain_presented` report when each frame reached the display. | maybe; a new public API with cross-platform stubs |
 
-The named `view-work` row identifies its commit by subject. The hashes are the series on `shop/v0.1.12`; a rebase gives new hashes, and the table names each patch's hash on the newest branch. Planned: an input dispatch observer for the shop kit's input diagnostics More than about two new patches goes back to the person first (shop ruling, 2026-10-30).
+The hashes identify the series on `shop/v0.1.20`; a rebase gives new hashes, and the table names each patch's hash on the newest branch. Planned: an input dispatch observer for the shop kit's input diagnostics. More than about two new patches goes back to the person first (shop ruling, 2026-10-30).
+
+On `v0.1.20` (2026-12-01) the v0.1.14 presentation patches (timing and reusable drains) became one patch, now timed from the view `CADisplayLink`'s `targetTimestamp` since upstream replaced the Metal display link. The frame-token patch was dropped because nothing in the shop used it. `rustfmt.toml` sets edition 2024 so the shop pre-commit hook, which runs rustfmt on its own, can parse let chains.
 
 ## Moving to a new upstream base
 
